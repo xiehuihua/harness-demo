@@ -36,3 +36,10 @@ build/
 
 ### Mac OS ###
 .DS_Store
+
+### Docker ###
+*.log
+docker-compose.override.yml
+
+### CI/CD ###
+.harness/
