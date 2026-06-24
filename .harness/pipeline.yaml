@@ -1,0 +1,109 @@
+pipeline:
+  name: harness-demo-cicd
+  identifier: harness_demo_cicd
+  projectIdentifier: harness-demo
+  orgIdentifier: default
+  tags: {}
+  properties:
+    ci:
+      codebase:
+        connectorRef: github_connector
+        repoName: harness-demo
+        build: <+input>
+  stages:
+    - stage:
+        name: Build and Push
+        identifier: build_and_push
+        type: CI
+        spec:
+          cloneCodebase: true
+          platform:
+            os: Linux
+            arch: Amd64
+          runtime:
+            type: Cloud
+            spec: {}
+          execution:
+            steps:
+              - step:
+                  type: Run
+                  name: Maven Build
+                  identifier: maven_build
+                  spec:
+                    shell: Sh
+                    command: |
+                      mvn clean package -DskipTests
+                    envVariables:
+                      MAVEN_OPTS: "-Xmx1024m"
+              - step:
+                  type: BuildAndPushDockerRegistry
+                  name: Build and Push Docker Image
+                  identifier: build_and_push_docker
+                  spec:
+                    connectorRef: dockerhub_connector
+                    repo: <+secrets.getValue("dockerhub_username")>/harness-demo
+                    tags:
+                      - latest
+                      - <+pipeline.sequenceId>
+                    dockerfile: Dockerfile
+                    context: .
+        variables: []
+    - stage:
+        name: Deploy to Server
+        identifier: deploy_to_server
+        type: Deployment
+        spec:
+          deploymentType: CustomDeployment
+          service:
+            serviceRef: harness-demo-service
+            serviceInputs:
+              serviceDefinition:
+                type: CustomDeployment
+                spec:
+                  variables:
+                    - name: container_name
+                      type: String
+                      value: harness-demo
+          environment:
+            environmentRef: production
+            deployToAll: false
+            infrastructureDefinitions:
+              - identifier: linux_server
+          execution:
+            steps:
+              - step:
+                  type: ShellScript
+                  name: SSH Deploy
+                  identifier: ssh_deploy
+                  timeout: 10m
+                  spec:
+                    shell: Bash
+                    onDelegate: true
+                    source:
+                      type: Inline
+                      spec:
+                        script: |
+                          #!/bin/bash
+                          set -e
+                          
+                          echo "Connecting to server and deploying..."
+                          
+                          # SSH to server and execute deploy script
+                          ssh -o StrictHostKeyChecking=no \
+                              -i <+secrets.getValue("ssh_private_key")> \
+                              <+secrets.getValue("deploy_server_user")>@<+secrets.getValue("deploy_server_host")> \
+                              "cd /opt/harness-demo && ./deploy.sh"
+                          
+                          echo "Deployment completed successfully!"
+                    environmentVariables: []
+                    outputVariables: []
+        tags: {}
+        failureStrategies:
+          - onFailure:
+              errors:
+                - AllErrors
+              action:
+                type: StageRollback
+        when:
+          pipelineStatus: Success
+  allowStageExecutions: true
